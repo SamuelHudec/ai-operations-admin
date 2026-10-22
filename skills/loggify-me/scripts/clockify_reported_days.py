@@ -111,6 +111,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         end=end_date,
     )
     work_days = working_days(start_date, end_date, cfg)
+    unavailability_weekday_indexes = {
+        {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}[d]
+        for d in cfg.unavailability_weekdays
+    }
     target_minutes = int(cfg.daily_target_hours * 60)
 
     days_to_fill = []
@@ -123,6 +127,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     "reported_minutes": existing,
                     "target_minutes": target_minutes,
                     "missing_minutes": target_minutes - existing,
+                    "fill_source": (
+                        "unavailability"
+                        if day in cfg.unavailability_dates
+                        or day.weekday() in unavailability_weekday_indexes
+                        else "service"
+                    ),
                 }
             )
 

@@ -1,7 +1,7 @@
 # Security Reference
 
 This skill needs credentials for Clockify and personal workload settings.
-ADO is fetched via MCP; calendar is fetched from an ICS file/URL.
+ADO is fetched via Azure CLI; calendar is fetched from an ICS file/URL.
 
 Typical credentials:
 - Clockify API key

@@ -7,10 +7,12 @@ user:
   country_code: "CZ"
 
 schedule:
-  workdays: ["mon", "tue", "wed", "thu"]
+  workdays: ["mon", "tue", "wed", "thu", "fri"]
   daily_target_hours: 8
   exclude_dates: []
   include_dates: []
+  unavailability_weekdays: []
+  unavailability_dates: []
 
 sources:
   ado:
@@ -39,6 +41,11 @@ clockify:
   default_task_id: null
   billable: true
   ceremony_tag_name: "ceremony"
+  unavailability_project_id: null
+  unavailability_project_name: "Unavailability"
+  unavailability_task_id: null
+  unavailability_billable: false
+  unavailability_tag_names: ["Unavailability"]
 
 mapping:
   by_source:
@@ -50,9 +57,16 @@ mapping:
         tags: ["meeting"]
     holidays:
       default:
-        project_id: "project-id-admin"
+        project_id: null
+        project_name: "Unavailability"
         task_id: null
-        tags: ["holiday"]
+        tags: ["Unavailability"]
+    unavailability:
+      default:
+        project_id: null
+        project_name: "Unavailability"
+        task_id: null
+        tags: ["Unavailability"]
   fallback:
     project_id: "project-id-default"
     task_id: null
@@ -69,4 +83,5 @@ clockify_planning:
   min_block_minutes: 60
   max_entries_per_day: 8
   default_fallback_description: "Operational and coordination work."
+  unavailability_description: "Unavailability"
   ceremony_keywords: ["standup", "planning", "review", "retro", "refinement"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect ADO work items grouped by day from MCP-exported JSON."""
+"""Collect ADO work items grouped by day from normalized ADO JSON."""
 
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ from sync_common import (
 )
 
 
-def _load_mcp_items(path: Path) -> list[dict[str, Any]]:
+def _load_ado_items(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
-        raise FileNotFoundError(f"MCP export file not found: {path}")
+        raise FileNotFoundError(f"ADO export file not found: {path}")
     raw = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(raw, list):
         items = raw
@@ -32,9 +32,9 @@ def _load_mcp_items(path: Path) -> list[dict[str, Any]]:
         elif isinstance(raw.get("items"), list):
             items = raw["items"]
         else:
-            raise ValueError("MCP JSON must contain list in root, work_items, or items.")
+            raise ValueError("ADO JSON must contain list in root, work_items, or items.")
     else:
-        raise ValueError("MCP JSON root must be object or array.")
+            raise ValueError("ADO JSON root must be object or array.")
     out: list[dict[str, Any]] = []
     for item in items:
         if isinstance(item, dict):
@@ -198,7 +198,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         data = json.loads(Path(args.only_days_json).read_text(encoding="utf-8"))
         day_filter = {str(day["date"]) for day in data.get("days_to_fill", [])}
 
-    items = _load_mcp_items(Path(args.mcp_json))
+    items = _load_ado_items(Path(args.ado_json))
     allowed_states = {
         s.strip().lower()
         for s in (args.states or "Active,Closed,Done,Resolved,In Review").split(",")
@@ -263,7 +263,13 @@ def main() -> int:
         "--env-file",
         default="skills/loggify-me/.credentials.env",
     )
-    parser.add_argument("--mcp-json", default="reports/ado-mcp-items.json")
+    parser.add_argument(
+        "--ado-json",
+        "--mcp-json",
+        dest="ado_json",
+        default="reports/ado-az-items.json",
+        help="Normalized ADO JSON input, usually produced by fetch_ado_via_az.py.",
+    )
     parser.add_argument("--from-date", default=None)
     parser.add_argument("--to-date", default=dt.date.today().isoformat())
     parser.add_argument(
@@ -284,7 +290,7 @@ def main() -> int:
     parser.add_argument(
         "--only-assigned-to-me",
         action="store_true",
-        help="Exclude items assigned to someone else when assignee fields are present in MCP JSON.",
+        help="Exclude items assigned to someone else when assignee fields are present in ADO JSON.",
     )
     parser.add_argument(
         "--owner-email",
@@ -301,7 +307,7 @@ def main() -> int:
 
     result = run(args)
     print(f"Range: {result['range']['from']} -> {result['range']['to']}")
-    print(f"MCP ADO items inspected: {result['ado_item_count']}")
+    print(f"ADO items inspected: {result['ado_item_count']}")
     print("Ticket plan by day:")
     if not result["days_plan"]:
         print("- No ADO ticket activity in selected range/filter.")

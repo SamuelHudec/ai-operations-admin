@@ -33,6 +33,8 @@ class Config:
     daily_target_hours: float
     exclude_dates: set[dt.date]
     include_dates: set[dt.date]
+    unavailability_weekdays: list[str]
+    unavailability_dates: set[dt.date]
     ado_project: str
     ado_org_url: str
     workspace_id: str
@@ -144,6 +146,14 @@ def build_config(raw: dict[str, Any], creds: dict[str, str]) -> Config:
     for day in workdays:
         if day not in WEEKDAY_INDEX:
             raise ValueError(f"Invalid weekday in schedule.workdays: {day}")
+    unavailability_weekdays = [
+        d.strip().lower()
+        for d in (schedule.get("unavailability_weekdays") or [])
+        if str(d).strip()
+    ]
+    for day in unavailability_weekdays:
+        if day not in WEEKDAY_INDEX:
+            raise ValueError(f"Invalid weekday in schedule.unavailability_weekdays: {day}")
 
     env_daily_hours = creds.get("DAILY_TARGET_HOURS", "")
     if env_daily_hours:
@@ -168,6 +178,8 @@ def build_config(raw: dict[str, Any], creds: dict[str, str]) -> Config:
         daily_target_hours=daily_target_hours,
         exclude_dates=_parse_dates(schedule.get("exclude_dates") or []),
         include_dates=_parse_dates(schedule.get("include_dates") or []),
+        unavailability_weekdays=unavailability_weekdays,
+        unavailability_dates=_parse_dates(schedule.get("unavailability_dates") or []),
         ado_project=ado_project,
         ado_org_url=ado_org_url,
         workspace_id=creds["CLOCKIFY_WORKSPACE_ID"],
@@ -203,11 +215,17 @@ def daterange(start: dt.date, end: dt.date) -> list[dt.date]:
 
 def working_days(start: dt.date, end: dt.date, config: Config) -> list[dt.date]:
     workday_indexes = {WEEKDAY_INDEX[d] for d in config.workdays}
+    unavailability_indexes = {WEEKDAY_INDEX[d] for d in config.unavailability_weekdays}
     out: list[dt.date] = []
     for day in daterange(start, end):
         if day in config.exclude_dates and day not in config.include_dates:
             continue
-        if day in config.include_dates or day.weekday() in workday_indexes:
+        if (
+            day in config.include_dates
+            or day.weekday() in workday_indexes
+            or day.weekday() in unavailability_indexes
+            or day in config.unavailability_dates
+        ):
             out.append(day)
     return out
 

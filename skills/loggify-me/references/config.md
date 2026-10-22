@@ -42,6 +42,8 @@ schedule:
   daily_target_hours: 8
   exclude_dates: []
   include_dates: []
+  unavailability_weekdays: []
+  unavailability_dates: []
 
 sources:
   ado:
@@ -70,6 +72,11 @@ clockify:
   default_task_id: null
   billable: true
   ceremony_tag_name: "ceremony"
+  unavailability_project_id: null
+  unavailability_project_name: "Unavailability"
+  unavailability_task_id: null
+  unavailability_billable: false
+  unavailability_tag_names: ["Unavailability"]
 
 mapping:
   by_source:
@@ -89,9 +96,16 @@ mapping:
         tags: ["meeting"]
     holidays:
       default:
-        project_id: "project-id-admin"
+        project_id: null
+        project_name: "Unavailability"
         task_id: null
-        tags: ["holiday"]
+        tags: ["Unavailability"]
+    unavailability:
+      default:
+        project_id: null
+        project_name: "Unavailability"
+        task_id: null
+        tags: ["Unavailability"]
   fallback:
     project_id: "project-id-default"
     task_id: null
@@ -108,6 +122,7 @@ clockify_planning:
   min_block_minutes: 60
   max_entries_per_day: 8
   default_fallback_description: "Operational and coordination work."
+  unavailability_description: "Unavailability"
   ceremony_keywords:
     - "standup"
     - "planning"
@@ -117,7 +132,7 @@ clockify_planning:
 ```
 
 Note:
-- In MCP-first mode, ADO data is loaded from MCP export JSON (`reports/ado-mcp-items.json`).
+- ADO data is loaded from normalized Azure CLI export JSON (`reports/ado-az-items.json`).
 - `sources.ado.*` is optional metadata and can stay minimal.
 
 ## Rule priority
@@ -135,7 +150,11 @@ Use the following priority to assign hours per day:
 - Exclude any date in `exclude_dates`.
 - Always include any date in `include_dates` (useful for weekend overtime).
 - If the user explicitly asks to log dates outside the configured workdays, include those dates for that run using `include_dates` or the script-level `--include-dates` override.
-- If `holidays` source is enabled and `behavior=block_workday`, block holiday dates unless explicitly included.
+- Use `schedule.unavailability_weekdays` for recurring non-service weekdays that still count toward the monthly target, such as a regular part-time Friday.
+- Use `schedule.unavailability_dates` for leave, public holidays, sick days, or any other dates where the user is not providing services but the month still needs to reconcile to target hours.
+- When a regular unavailability weekday is swapped with a service day, include the worked date as a service day and add the non-worked replacement date to `unavailability_dates`.
+- Do not use `exclude_dates` for leave or holidays that must count toward the monthly target. `exclude_dates` means no Clockify coverage is expected for that date.
+- If `holidays` source is enabled, treat holidays that fall on configured workdays as `Unavailability` unless the user explicitly says they provided services that day.
 
 ## Daily cap behavior
 
@@ -144,6 +163,9 @@ Default behavior:
 - If total > `daily_target_hours`, scale down proportionally.
 - Preserve entry ordering and minimum entry granularity.
 - In planning mode, generate suggested entries to cover missing workload up to `daily_target_hours` for configured workdays.
+- For completed months, the sum of Clockify entries must match the configured target hours for that month. Fill non-service target time with entries described as `Unavailability`.
+- On `schedule.unavailability_weekdays` and `schedule.unavailability_dates`, generate `Unavailability` entries for missing target minutes instead of ADO allocations.
+- Each unavailability day must produce one continuous `Unavailability` entry for that day's missing target minutes. The general `clockify_planning.max_block_hours` split rule applies to service work, not to `Unavailability`.
 
 Optional override:
 - If override mode is explicitly set, allow totals over daily target and flag in summary.
@@ -157,9 +179,15 @@ Mapping precedence:
 
 If fallback is missing or invalid, skip unresolved entries and report them.
 
+For unavailability rows, use the Clockify project named `Unavailability`. If
+`unavailability_project_id` is not set, the writer resolves
+`unavailability_project_name` against Clockify during dry-run/apply and must not
+fall back to the default service project.
+
 ## Clockify planning rules
 
 - `max_block_hours`: maximum single Clockify entry size. If a ticket allocation exceeds this, split into multiple entries.
 - `min_block_minutes`: smallest planned entry to generate.
 - `max_entries_per_day`: safety cap for generated entries per day.
 - `default_fallback_description`: used when ticket text has insufficient context.
+- `unavailability_description`: Clockify description used for leave, holidays, and other non-service time.

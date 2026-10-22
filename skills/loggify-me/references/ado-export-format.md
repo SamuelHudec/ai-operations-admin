@@ -1,16 +1,16 @@
-# MCP ADO Input Format
+# ADO Export Input Format
 
-`ado_tickets_by_day.py` reads ADO data from a JSON export produced by your MCP workflow.
+`ado_tickets_by_day.py` reads normalized ADO data from JSON produced by `fetch_ado_via_az.py`.
 
 Default path:
-- `reports/ado-mcp-items.json`
+- `reports/ado-az-items.json`
 
 Accepted root shapes:
 1. Array of work items
 2. Object with `work_items` array
 3. Object with `items` array
 
-## Required fields per item
+## Required Fields Per Item
 
 - `id` (number)
 - at least one day field:
@@ -18,7 +18,7 @@ Accepted root shapes:
   - OR `activity_dates` (array of `YYYY-MM-DD`)
   - OR `changed_date` (ISO date/datetime)
 
-## Optional fields used for planning
+## Optional Fields Used For Planning
 
 - `title`
 - `state`
@@ -40,6 +40,7 @@ Accepted root shapes:
 
 ```json
 {
+  "source": "az-cli",
   "work_items": [
     {
       "id": 12345,
@@ -47,30 +48,30 @@ Accepted root shapes:
       "state": "Active",
       "type": "Task",
       "description": "Investigate retry strategy for token refresh.",
-      "comments": [{"text": "Validated in staging"}],
+      "comments": [],
       "tags": "auth;backend",
       "area_path": "Platform\\Identity",
       "iteration_path": "Sprint 45",
       "assigned_to": "Samuel EXT Hudec",
       "assigned_to_email": "extHudec@dr-max.global",
       "parent_epic": "Identity Reliability",
+      "parent_epic_id": 67890,
       "touched_dates": ["2026-03-02", "2026-03-03"]
     }
   ]
 }
 ```
 
-## Ownership filter
+## Ownership Filter
 
-If assignee fields are present, `ado_tickets_by_day.py --only-assigned-to-me` can exclude
+If assignee fields are present, `ado_tickets_by_day.py --only-assigned-to-me` excludes
 items assigned to someone else. This is the recommended mode for personal Clockify fill.
 
-## Personal logging rules
+## Personal Logging Rules
 
-For personal Clockify fill:
 - include only items assigned to the user
-- include only active items in the selected period
-- exclude terminal states such as `Closed`, `Done`, and `Resolved`
+- include items touched in the selected period, including items that were closed, done, or resolved during that period
+- exclude stale terminal-state items that have no touched/activity date inside the selected period
 - never log epics
 - prefer child work items over parent planning items
-- exclude user stories/features from personal logging plans unless explicitly requested
+- exclude true parent planning items such as epics and features unless explicitly requested

@@ -74,6 +74,8 @@ def _print_table(rows: list[dict[str, Any]]) -> None:
         source_type = str(row.get("source_type") or "")
         if source_type == "calendar":
             tag = ",".join(str(x) for x in (row.get("tag_names") or []) if str(x).strip()) or "-"
+        elif source_type == "unavailability":
+            tag = ",".join(str(x) for x in (row.get("tag_names") or []) if str(x).strip()) or "Unavailability"
         else:
             epic = row.get("parent_epic_id")
             tag = str(epic) if epic is not None else "-"
@@ -254,6 +256,9 @@ def generate_suggestions(
     planning = (cfg.get("clockify_planning") or {}) if isinstance(cfg, dict) else {}
     allocation = (cfg.get("allocation") or {}) if isinstance(cfg, dict) else {}
     clockify_cfg = (cfg.get("clockify") or {}) if isinstance(cfg, dict) else {}
+    mapping_cfg = (cfg.get("mapping") or {}) if isinstance(cfg, dict) else {}
+    source_mapping = mapping_cfg.get("by_source") or {}
+    unavailability_mapping = (source_mapping.get("unavailability") or {}).get("default") or {}
 
     max_block_hours = float(planning.get("max_block_hours") or 6)
     max_block_minutes = max(60, int(max_block_hours * 60))
@@ -269,6 +274,34 @@ def generate_suggestions(
     workday_start_hour = int(planning.get("workday_start_hour") or 9)
     workday_end_hour = int(planning.get("workday_end_hour") or 18)
     ceremony_tag_name = str(clockify_cfg.get("ceremony_tag_name") or "ceremonies")
+    unavailability_description = str(
+        planning.get("unavailability_description") or "Unavailability"
+    )
+    unavailability_project_id = str(
+        clockify_cfg.get("unavailability_project_id")
+        or unavailability_mapping.get("project_id")
+        or ""
+    ).strip()
+    unavailability_project_name = str(
+        clockify_cfg.get("unavailability_project_name")
+        or unavailability_mapping.get("project_name")
+        or "Unavailability"
+    ).strip()
+    unavailability_task_id = str(
+        clockify_cfg.get("unavailability_task_id")
+        or unavailability_mapping.get("task_id")
+        or ""
+    ).strip()
+    unavailability_tag_names = [
+        str(x)
+        for x in (
+            clockify_cfg.get("unavailability_tag_names")
+            or unavailability_mapping.get("tags")
+            or ["Unavailability"]
+        )
+        if str(x).strip()
+    ]
+    unavailability_billable = bool(clockify_cfg.get("unavailability_billable", False))
     min_meeting_minutes = int(((cfg.get("sources") or {}).get("calendar") or {}).get("min_minutes") or 15)
     day_start_minutes = workday_start_hour * 60
     day_end_minutes = workday_end_hour * 60
@@ -277,6 +310,7 @@ def generate_suggestions(
 
     today = dt.date.today()
     missing_by_day: dict[str, int] = {}
+    fill_source_by_day: dict[str, str] = {}
     for d in plan.get("days_to_fill", []):
         day_raw = str(d.get("date") or "")
         try:
@@ -285,6 +319,7 @@ def generate_suggestions(
             continue
         if day_value <= today:
             missing_by_day[day_raw] = int(d.get("missing_minutes") or 0)
+            fill_source_by_day[day_raw] = str(d.get("fill_source") or "service")
     days_plan = plan.get("days_plan") or {}
     calendar_by_day: dict[str, list[dict[str, Any]]] = {}
     for event in _dedupe_calendar_events(calendar_events):
@@ -309,9 +344,10 @@ def generate_suggestions(
         day_rows: list[dict[str, Any]] = []
         day_ticket_counts: dict[int, int] = {}
         occupied: list[tuple[int, int]] = []
+        is_unavailability_day = fill_source_by_day.get(day) == "unavailability"
 
         # 1) Place meetings first in their real time windows.
-        for event in calendar_by_day.get(day, []):
+        for event in ([] if is_unavailability_day else calendar_by_day.get(day, [])):
             slot = _event_to_local_minutes(event, day)
             if not slot:
                 continue
@@ -339,6 +375,33 @@ def generate_suggestions(
             occupied.append((start_m, end_m))
         occupied = _merge_intervals(occupied)
         meetings_minutes = sum(int(r["minutes"]) for r in day_rows)
+
+        if is_unavailability_day:
+            if day_missing < min_entry_minutes:
+                unresolved_days.append(day)
+            else:
+                end_m = day_start_minutes + day_missing
+                row: dict[str, Any] = {
+                    "date": day,
+                    "ticket_id": "unavailability",
+                    "title": unavailability_description,
+                    "minutes": day_missing,
+                    "description": unavailability_description,
+                    "slot_start": _hhmm_from_minutes(day_start_minutes),
+                    "slot_end": _hhmm_from_minutes(end_m),
+                    "source_type": "unavailability",
+                    "tag_names": unavailability_tag_names,
+                    "billable": unavailability_billable,
+                }
+                if unavailability_project_id:
+                    row["project_id"] = unavailability_project_id
+                elif unavailability_project_name:
+                    row["project_name"] = unavailability_project_name
+                if unavailability_task_id:
+                    row["task_id"] = unavailability_task_id
+                day_rows.append(row)
+            suggested_rows.extend(sorted(day_rows, key=lambda r: r.get("slot_start", "")))
+            continue
 
         # 2) Fill remaining target with ADO ticket blocks.
         if not tickets:
@@ -424,6 +487,7 @@ def generate_suggestions(
             "workday_start_hour": workday_start_hour,
             "calendar_meetings_first": True,
             "ceremony_tag_name": ceremony_tag_name,
+            "unavailability_single_block_per_day": True,
         },
         "suggested_logs": suggested_rows,
         "unresolved_days_without_tickets": unresolved_days,

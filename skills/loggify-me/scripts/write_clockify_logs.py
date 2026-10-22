@@ -63,8 +63,13 @@ def _validate_direct_entries(rows: list[dict[str, Any]]) -> None:
             raise ValueError(f"Direct row {idx} missing start")
         if not row.get("end"):
             raise ValueError(f"Direct row {idx} missing end")
-        if not (row.get("project_id") or row.get("projectId")):
-            raise ValueError(f"Direct row {idx} missing project_id/projectId")
+        if not (
+            row.get("project_id")
+            or row.get("projectId")
+            or row.get("project_name")
+            or row.get("projectName")
+        ):
+            raise ValueError(f"Direct row {idx} missing project_id/projectId/project_name")
 
 
 def _make_payloads(
@@ -102,14 +107,21 @@ def _make_payloads(
                 end_dt = current + dt.timedelta(minutes=minutes)
             start_iso = _to_utc_iso(start_dt, tz_name)
             end_iso = _to_utc_iso(end_dt, tz_name)
+            row_project_id = str(row.get("project_id") or "").strip()
+            row_project_name = str(row.get("project_name") or "").strip()
             payload: dict[str, Any] = {
-                "billable": billable,
+                "billable": bool(row.get("billable", billable)),
                 "description": str(row["description"])[:3000],
                 "start": start_iso,
                 "end": end_iso,
-                "projectId": str(row.get("project_id") or project_id),
                 "type": "REGULAR",
             }
+            if row_project_id:
+                payload["projectId"] = row_project_id
+            elif row_project_name:
+                payload["projectName"] = row_project_name
+            else:
+                payload["projectId"] = str(project_id)
             row_task_id = row.get("task_id") or task_id
             if row_task_id:
                 payload["taskId"] = str(row_task_id)
@@ -128,14 +140,19 @@ def _make_payloads(
 def _make_payloads_from_direct(rows: list[dict[str, Any]], billable: bool) -> list[dict[str, Any]]:
     payloads: list[dict[str, Any]] = []
     for row in rows:
+        row_project_id = str(row.get("projectId") or row.get("project_id") or "").strip()
+        row_project_name = str(row.get("projectName") or row.get("project_name") or "").strip()
         payload: dict[str, Any] = {
             "billable": billable,
             "description": str(row["description"])[:3000],
             "start": str(row["start"]),
             "end": str(row["end"]),
-            "projectId": str(row.get("projectId") or row.get("project_id")),
             "type": "REGULAR",
         }
+        if row_project_id:
+            payload["projectId"] = row_project_id
+        elif row_project_name:
+            payload["projectName"] = row_project_name
         if row.get("taskId") or row.get("task_id"):
             payload["taskId"] = str(row.get("taskId") or row.get("task_id"))
         if row.get("tagIds") or row.get("tag_ids"):
@@ -156,6 +173,52 @@ def _load_workspace_tags(headers: dict[str, str], workspace_id: str) -> dict[str
         if name and tid:
             out[name] = tid
     return out
+
+
+def _load_workspace_projects(headers: dict[str, str], workspace_id: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    page = 1
+    page_size = 500
+    while True:
+        url = (
+            f"https://api.clockify.me/api/v1/workspaces/{workspace_id}/projects"
+            f"?page-size={page_size}&page={page}&archived=false"
+        )
+        data = http_json("GET", url, headers)
+        if not isinstance(data, list):
+            return out
+        for project in data:
+            name = str(project.get("name") or "").strip()
+            project_id = str(project.get("id") or "").strip()
+            if name and project_id:
+                out[name.casefold()] = project_id
+        if len(data) < page_size:
+            break
+        page += 1
+    return out
+
+
+def _resolve_project_names(
+    payloads: list[dict[str, Any]],
+    headers: dict[str, str],
+    workspace_id: str,
+) -> None:
+    needed = {
+        str(payload.get("projectName") or "").strip()
+        for payload in payloads
+        if payload.get("projectName") and not payload.get("projectId")
+    }
+    if not needed:
+        return
+    projects = _load_workspace_projects(headers, workspace_id)
+    for payload in payloads:
+        project_name = str(payload.pop("projectName", "") or "").strip()
+        if not project_name:
+            continue
+        project_id = projects.get(project_name.casefold())
+        if not project_id:
+            raise RuntimeError(f"Clockify project not found by name: {project_name}")
+        payload["projectId"] = project_id
 
 
 def _ensure_tag(headers: dict[str, str], workspace_id: str, name: str) -> str:
@@ -224,6 +287,8 @@ def _print_suggested_rows_table(rows: list[dict[str, Any]]) -> None:
         source_type = str(row.get("source_type") or "")
         if source_type == "calendar":
             tag = ",".join(str(x) for x in (row.get("tag_names") or []) if str(x).strip()) or "-"
+        elif source_type == "unavailability":
+            tag = ",".join(str(x) for x in (row.get("tag_names") or []) if str(x).strip()) or "Unavailability"
         else:
             epic = row.get("parent_epic_id")
             tag = str(epic) if epic is not None else "-"
@@ -312,6 +377,14 @@ def main() -> int:
         default="reports",
         help="Directory to clean after --apply (default: reports).",
     )
+    parser.add_argument(
+        "--allow-future",
+        action="store_true",
+        help=(
+            "Allow future-dated rows to be written. Default behavior skips future rows; "
+            "use this only after explicit user approval."
+        ),
+    )
     parser.add_argument("--apply", action="store_true")
     parser.set_defaults(cleanup_reports=True)
     args = parser.parse_args()
@@ -359,7 +432,11 @@ def main() -> int:
     else:
         raise ValueError("Accepted JSON must be object (suggested_logs) or array (direct).")
 
-    payloads, skipped_future = _filter_out_future_payloads(payloads, cfg.timezone)
+    skipped_future = 0
+    if not args.allow_future:
+        payloads, skipped_future = _filter_out_future_payloads(payloads, cfg.timezone)
+    headers = clockify_headers(creds["CLOCKIFY_API_KEY"])
+    _resolve_project_names(payloads, headers, cfg.workspace_id)
 
     print(f"Source file: {source_path}")
     print(f"Rows to write: {len(payloads)}")
@@ -367,6 +444,7 @@ def main() -> int:
         print(f"Skipped future rows: {skipped_future}")
     print(f"Workspace: {cfg.workspace_id}")
     print(f"Apply mode: {'ON' if args.apply else 'OFF (dry-run)'}")
+    print(f"Future rows: {'ALLOWED' if args.allow_future else 'SKIPPED'}")
     print("")
     if rows_for_table:
         _print_suggested_rows_table(rows_for_table)
@@ -384,7 +462,6 @@ def main() -> int:
         print("\nDry-run only. Re-run with --apply to write to Clockify.")
         return 0
 
-    headers = clockify_headers(creds["CLOCKIFY_API_KEY"])
     tag_cache = _load_workspace_tags(headers, cfg.workspace_id)
     endpoint = f"https://api.clockify.me/api/v1/workspaces/{cfg.workspace_id}/time-entries"
     created = 0

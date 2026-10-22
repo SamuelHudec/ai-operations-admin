@@ -60,9 +60,10 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "--ado-mcp-json",
-        default="reports/ado-mcp-items.json",
-        help="MCP-exported ADO work item JSON input.",
+        "--ado-json",
+        dest="ado_json",
+        default="reports/ado-az-items.json",
+        help="Normalized ADO work item JSON input, usually produced by fetch_ado_via_az.py.",
     )
     parser.add_argument(
         "--owner-email",
@@ -82,8 +83,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--states",
-        default="Active,Review,In Review",
-        help="Comma-separated ADO states allowed for personal logging plans.",
+        default="Active,Review,In Review,Closed,Done,Resolved",
+        help=(
+            "Comma-separated ADO states allowed for personal logging plans. "
+            "Closed/Done/Resolved are included by default when they were touched "
+            "in the selected date range."
+        ),
     )
     parser.add_argument(
         "--exclude-types",
@@ -111,7 +116,7 @@ def main() -> int:
             env_file=args.env_file,
             from_date=args.from_date,
             to_date=args.to_date,
-            mcp_json=args.ado_mcp_json,
+            ado_json=args.ado_json,
             states=args.states,
             exclude_types=args.exclude_types,
             only_days_json=None,
