@@ -1,0 +1,21 @@
+display_information:
+  name: MusicBridge
+  description: Replies with the Spotify / Apple Music counterpart of posted songs.
+features:
+  bot_user:
+    display_name: MusicBridge
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - channels:history
+      - chat:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.channels
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

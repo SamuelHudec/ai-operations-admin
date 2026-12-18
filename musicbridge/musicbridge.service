@@ -1,0 +1,15 @@
+[Unit]
+Description=MusicBridge Slack bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/musicbridge
+EnvironmentFile=/home/pi/musicbridge/.env
+ExecStart=/home/pi/musicbridge/.venv/bin/python musicbridge.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
