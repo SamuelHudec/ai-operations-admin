@@ -23,6 +23,7 @@ Host (e.g. Raspberry Pi)  --outbound WebSocket, wss://, 443-->  Slack
 | `.env.example` | Configuration template; copy it to `.env` |
 | `slack-manifest.yml` | Slack app definition |
 | `musicbridge.service` | systemd unit for running on a Linux host |
+| `icon.svg` / `icon.png` | App icon; upload the PNG in Slack under Basic Information, then Display Information |
 
 ## Prerequisites
 
