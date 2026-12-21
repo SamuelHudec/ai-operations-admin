@@ -2,7 +2,7 @@
 
 Runs as a Slack Socket Mode app (no public URL needed).
 Env: SLACK_BOT_TOKEN, SLACK_APP_TOKEN, SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET,
-     CHANNEL_ID (default C0AKY4466RZ), MARKET (default CZ).
+     CHANNEL_ID (required), MARKET (ISO country code, default US).
 """
 import logging
 import os
@@ -16,8 +16,8 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 log = logging.getLogger("musicbridge")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-CHANNEL_ID = os.environ.get("CHANNEL_ID", "C0AKY4466RZ")
-MARKET = os.environ.get("MARKET", "CZ")
+CHANNEL_ID = os.environ["CHANNEL_ID"]
+MARKET = os.environ.get("MARKET", "US")
 SPOTIFY_ID = os.environ["SPOTIFY_CLIENT_ID"]
 SPOTIFY_SECRET = os.environ["SPOTIFY_CLIENT_SECRET"]
 
