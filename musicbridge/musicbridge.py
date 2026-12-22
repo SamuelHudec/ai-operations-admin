@@ -8,6 +8,8 @@ import logging
 import os
 import re
 import time
+import unicodedata
+from difflib import SequenceMatcher
 
 import requests
 from slack_bolt import App
@@ -47,6 +49,84 @@ def first_artist(name: str) -> str:
     return ARTIST_SPLIT_RE.split(name or "")[0].strip()
 
 
+# Suffix words that mean a different recording. "Remaster" is deliberately not one.
+VERSION_RE = re.compile(
+    r"\b(live|acoustic|remix|rmx|mix|edit|instrumental|karaoke|cover|demo|a ?cappella|"
+    r"orchestral|unplugged|sped up|slowed|reprise|session)\b")
+SUFFIX_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s[-\u2013]\s.*$")
+ARTIST_SEP_RE = re.compile(r"\s*(?:,|&|\+|\b(?:and|feat|ft|with)\b\.?)\s*", re.I)
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").casefold()
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^\w\s]", "", s).split())
+
+
+def similarity(a: str, b: str) -> float:
+    return SequenceMatcher(None, norm(a), norm(b)).ratio()
+
+
+def split_title(title: str) -> tuple[str, set[str]]:
+    """Return the bare title and the version words found in its suffixes."""
+    versions = set(VERSION_RE.findall(norm(" ".join(SUFFIX_RE.findall(title)))))
+    return SUFFIX_RE.sub(" ", title).strip() or title, versions
+
+
+def artist_matches(wanted: str, credited: str) -> bool:
+    """True if wanted is one of the credited artists ("Queen" in "Queen & David Bowie")."""
+    w, c = ("|" + "|".join(norm(p) for p in ARTIST_SEP_RE.split(x or "") if norm(p)) + "|"
+            for x in (wanted, credited))
+    return len(w) > 2 and w in c
+
+
+def best_apple_match(track: dict, candidates: list[dict]) -> dict | None:
+    """Pick the same recording, or None if every candidate is another song or version."""
+    title, versions = split_title(track["name"])
+    artists = [a["name"] for a in track["artists"]]
+    album = split_title(track.get("album", {}).get("name") or "")[0]
+    best, best_score = None, 0.0
+    for c in candidates:
+        c_title, c_versions = split_title(c.get("trackName") or "")
+        title_sim = similarity(title, c_title)
+        if title_sim < 0.8 or c_versions != versions or not c.get("trackViewUrl"):
+            continue
+        if not any(artist_matches(a, c.get("artistName")) for a in artists):
+            continue
+        diff = abs(track.get("duration_ms", 0) - c.get("trackTimeMillis", 0)) / 1000
+        score = (2 * title_sim + 2 * max(0.0, 1 - diff / 15)
+                 + similarity(album, split_title(c.get("collectionName") or "")[0]))
+        if score > best_score:
+            best, best_score = c, score
+    return best
+
+
+def itunes(path: str, **params) -> list[dict]:
+    r = requests.get(f"https://itunes.apple.com/{path}",
+                     params={**params, "country": MARKET}, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.json().get("results") or []
+
+
+def apple_album_tracks(artist: str, album: str) -> list[dict]:
+    """Tracks of the artist's albums named like `album`.
+
+    Song search often omits the original recording, so go through the discography.
+    """
+    found = itunes("search", term=artist, media="music", entity="musicArtist", limit=5)
+    artist_id = next((a["artistId"] for a in found
+                      if norm(a.get("artistName")) == norm(artist)), None)
+    if not artist_id or not album:
+        return []
+    wanted = split_title(album)[0]
+    ranked = sorted(
+        ((similarity(wanted, split_title(a["collectionName"])[0]), a["collectionId"])
+         for a in itunes("lookup", id=artist_id, entity="album", limit=200)
+         if a.get("collectionName")), reverse=True)
+    ids = [str(i) for sim, i in ranked[:3] if sim >= 0.8]
+    return itunes("lookup", id=",".join(ids), entity="song", limit=200) if ids else []
+
+
 def spotify_to_apple(url: str) -> str | None:
     m = re.search(r"track/([A-Za-z0-9]+)", url)
     if not m:
@@ -63,15 +143,18 @@ def spotify_to_apple(url: str) -> str | None:
     if not (title and artist):
         return None
     log.info("Track: %s - %s", title, artist)
-    r = requests.get(
-        "https://itunes.apple.com/search",
-        params={"term": f"{title} {artist}", "media": "music", "entity": "song",
-                "limit": 1, "country": MARKET},
-        timeout=TIMEOUT,
-    )
-    r.raise_for_status()
-    res = r.json().get("results") or []
-    return res[0].get("trackViewUrl") if res else None
+    candidates = itunes("search", term=f"{split_title(title)[0]} {artist}",
+                        media="music", entity="song", limit=200)
+    try:
+        candidates += apple_album_tracks(artist, t.get("album", {}).get("name") or "")
+    except requests.RequestException as e:
+        log.warning("Album lookup failed, using search results only: %s", e)
+    match = best_apple_match(t, candidates)
+    if not match:
+        return None
+    log.info("Matched: %s - %s (%s)", match["trackName"], match["artistName"],
+             match.get("collectionName"))
+    return match["trackViewUrl"]
 
 
 def apple_to_spotify(url: str) -> str | None:
